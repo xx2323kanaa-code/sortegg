@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>EGG CSS Tester Final</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+  body { font-family:sans-serif; background:#111; color:#eee; margin:0; padding:10px; }
+  video, canvas { width:100%; max-width:360px; }
+  button { margin:4px 0; padding:10px; font-size:14px; width:100%; }
+  pre { background:#222; padding:8px; font-size:12px; }
+  #labelStatus { margin:6px 0; font-weight:bold; }
+</style>
+</head>
+<body>
+
+<h3>EGG 判定テスター（完全版）</h3>
+
+<video id="video" autoplay playsinline></video>
+<button id="capture">📷 静止画を撮る</button>
+<canvas id="canvas"></canvas>
+
+<div id="labelStatus">未ラベル</div>
+
+<button id="labelEgg">🥚 これは EGG</button>
+<button id="labelNotEgg">❌ これは NOT EGG</button>
+
+<h4>現在の自動判定</h4>
+<div id="result">---</div>
+
+<h4>特徴量</h4>
+<pre id="metrics"></pre>
+
+<h4>しきい値提案（EGG側）</h4>
+<pre id="suggestion">EGGデータ不足</pre>
+
+<script>
+const video = document.getElementById('video');
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+
+const resultDiv = document.getElementById('result');
+const metricsPre = document.getElementById('metrics');
+const suggestionPre = document.getElementById('suggestion');
+const labelStatus = document.getElementById('labelStatus');
+
+let lastMetrics = null;
+let logs = [];
+
+// カメラ起動
+navigator.mediaDevices.getUserMedia({
+  video: { facingMode:"environment" }
+}).then(stream => video.srcObject = stream);
+
+// RGB → HSV
+function rgb2hsv(r,g,b){
+  r/=255; g/=255; b/=255;
+  const max=Math.max(r,g,b), min=Math.min(r,g,b);
+  const d=max-min;
+  let h=0;
+  if(d){
+    if(max===r) h=((g-b)/d)%6;
+    else if(max===g) h=(b-r)/d+2;
+    else h=(r-g)/d+4;
+    h*=60; if(h<0) h+=360;
+  }
+  return [h, max===0?0:d/max, max];
+}
+
+// エッジ密度（簡易 Sobel）
+function edgeDensity(gray,w,h){
+  let e=0;
+  for(let y=1;y<h-1;y++){
+    for(let x=1;x<w-1;x++){
+      const i=y*w+x;
+      const gx=gray[i+1]-gray[i-1];
+      const gy=gray[i+w]-gray[i-w];
+      if(Math.abs(gx)+Math.abs(gy)>30) e++;
+    }
+  }
+  return e/(w*h);
+}
+
+const mean = a => a.reduce((x,y)=>x+y,0)/a.length;
+const std  = a => {
+  const m=mean(a);
+  return Math.sqrt(a.reduce((x,y)=>x+(y-m)**2,0)/a.length);
+};
+
+// しきい値提案
+function updateSuggestion(){
+  const eggs = logs.filter(l=>l.label==="EGG");
+  if(eggs.length < 3){
+    suggestionPre.textContent = "EGGが3件以上で提案表示";
+    return;
+  }
+  const maxStdS = Math.max(...eggs.map(e=>e.stdS));
+  const maxStdV = Math.max(...eggs.map(e=>e.stdV));
+  const maxEdge = Math.max(...eggs.map(e=>e.edge));
+
+  suggestionPre.textContent =
+`推奨しきい値（EGG安全域）
+std(S) < ${(maxStdS*1.1).toFixed(3)}
+std(V) < ${(maxStdV*1.1).toFixed(3)}
+edgeDensity < ${(maxEdge*1.1).toFixed(3)}
+`;
+}
+
+// 撮影
+document.getElementById('capture').onclick = ()=>{
+  const w=video.videoWidth, h=video.videoHeight;
+  canvas.width=w; canvas.height=h;
+  ctx.drawImage(video,0,0,w,h);
+  labelStatus.textContent = "未ラベル";
+
+  const img=ctx.getImageData(0,0,w,h).data;
+  let S=[],V=[],G=[];
+  for(let i=0;i<img.length;i+=4){
+    const [_,s,v]=rgb2hsv(img[i],img[i+1],img[i+2]);
+    S.push(s); V.push(v);
+    G.push(0.299*img[i]+0.587*img[i+1]+0.114*img[i+2]);
+  }
+
+  lastMetrics={
+    stdS: std(S),
+    stdV: std(V),
+    edge: edgeDensity(G,w,h)
+  };
+
+  const isEGG =
+    lastMetrics.stdS < 0.1 &&
+    lastMetrics.stdV < 0.15 &&
+    lastMetrics.edge < 0.08;
+
+  resultDiv.textContent = isEGG ? "EGG" : "NOT EGG";
+
+  metricsPre.textContent =
+`std(S): ${lastMetrics.stdS.toFixed(3)}
+std(V): ${lastMetrics.stdV.toFixed(3)}
+edgeDensity: ${lastMetrics.edge.toFixed(3)}
+`;
+};
+
+// ラベル保存
+function addLog(label){
+  if(!lastMetrics){
+    alert("先に静止画を撮ってください");
+    return;
+  }
+  logs.push({label,...lastMetrics});
+  labelStatus.textContent = `保存しました：${label}`;
+  updateSuggestion();
+}
+
+document.getElementById('labelEgg').onclick = ()=>addLog("EGG");
+document.getElementById('labelNotEgg').onclick = ()=>addLog("NOT");
+</script>
+
+</body>
+</html>
